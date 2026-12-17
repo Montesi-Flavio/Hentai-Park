@@ -52,14 +52,6 @@
     return /(?:\+18|🔞|\bnsfw\b)/i.test(text);
   }
 
-  // 原站卡片用空的整卡覆盖链接指向详情，标题、封面、作者和标签是链接的同级节点；
-  // 旧版卡片把内容放在链接内部，两种结构都从包含标题的最近容器读取。
-  function cardOf(link) {
-    if (link.querySelector('h2')) return link;
-    const container = link.parentElement;
-    return container && container.querySelector('h2') ? container : null;
-  }
-
   function authorOf(card, base) {
     for (const link of card.querySelectorAll('a[href]')) {
       try {
@@ -80,8 +72,13 @@
     if (url.hostname !== 'realm.risuai.net') return null;
     const match = /^\/character\/([A-Fa-f0-9-]{16,100})\/?$/.exec(url.pathname);
     if (!match) return null;
-    const card = cardOf(link);
-    if (!card) return null;
+    // 新版把整卡链接放在标题和封面旁边。只接受一条链接对应一个标题的父节点。
+    let card = link;
+    if (!link.querySelector('h2')) {
+      card = link.parentElement;
+      if (!card || card.querySelectorAll('a[href^="/character/"]').length !== 1 ||
+          card.querySelectorAll('h2').length !== 1) return null;
+    }
     const title = Park.html.text(card.querySelector('h2'));
     if (!title) return null;
     const tags = tagsOf(card);
@@ -94,7 +91,7 @@
       id: kind + ':' + match[1].toLowerCase(),
       title,
       url: url.href,
-      subtitle: body.slice(0, 512),
+      subtitle: body.slice(0, 512).replace(/[\uD800-\uDBFF]$/, ''),
       cover: safeImage(imageValue(card.querySelector('img')), base),
       authors: author.replace(/^By\s+/i, '').trim() ? [author.replace(/^By\s+/i, '').trim()] : [],
       tags,
@@ -230,7 +227,7 @@
     },
     key: 'risu_realm',
     name: 'RisuRealm',
-    version: '0.0.6',
+    version: '0.0.8',
     minAppVersion: '0.14.0',
     type: 'tavern',
     category: 'tavern',
