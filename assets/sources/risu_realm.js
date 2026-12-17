@@ -52,27 +52,44 @@
     return /(?:\+18|🔞|\bnsfw\b)/i.test(text);
   }
 
-  function cardItem(card, base, requestedKind) {
+  // 原站卡片用空的整卡覆盖链接指向详情，标题、封面、作者和标签是链接的同级节点；
+  // 旧版卡片把内容放在链接内部，两种结构都从包含标题的最近容器读取。
+  function cardOf(link) {
+    if (link.querySelector('h2')) return link;
+    const container = link.parentElement;
+    return container && container.querySelector('h2') ? container : null;
+  }
+
+  function authorOf(card, base) {
+    for (const link of card.querySelectorAll('a[href]')) {
+      try {
+        if (new URL(link.getAttribute('href'), base).pathname.startsWith('/creator/')) {
+          const name = Park.html.text(link);
+          if (name) return name;
+        }
+      } catch (_) {}
+    }
+    return [...card.querySelectorAll('span')]
+      .map((span) => Park.html.text(span))
+      .find((value) => /^By\s+\S/i.test(value)) || '';
+  }
+
+  function cardItem(link, base, requestedKind) {
     let url;
-    try { url = new URL(card.getAttribute('href'), base); } catch (_) { return null; }
+    try { url = new URL(link.getAttribute('href'), base); } catch (_) { return null; }
     if (url.hostname !== 'realm.risuai.net') return null;
     const match = /^\/character\/([A-Fa-f0-9-]{16,100})\/?$/.exec(url.pathname);
     if (!match) return null;
+    const card = cardOf(link);
+    if (!card) return null;
     const title = Park.html.text(card.querySelector('h2'));
     if (!title) return null;
     const tags = tagsOf(card);
     const body = Park.html.text(card);
     const isNsfw = explicit(body) || tags.includes('nsfw');
     const kind = requestedKind === 'lorebook' ||
-      (requestedKind === 'all' && tags.includes('lorebooks')) ? 'lorebook' : 'character';
-    const author = [...card.querySelectorAll('a[href]')]
-      .map((link) => {
-        try {
-          const linkUrl = new URL(link.getAttribute('href'), base);
-          return linkUrl.pathname.startsWith('/creator/') ? Park.html.text(link) : '';
-        } catch (_) { return ''; }
-      })
-      .find((value) => value) || '';
+      (requestedKind === 'all' && (tags.includes('lorebook') || tags.includes('lorebooks'))) ? 'lorebook' : 'character';
+    const author = authorOf(card, base);
     return {
       id: kind + ':' + match[1].toLowerCase(),
       title,
@@ -118,7 +135,10 @@
       seen.add(item.id);
       items.push(item);
     }
-    if (!items.length && body.length > 10000) {
+    // 无结果时原站仍输出完整页面，只是结果网格为空；网格缺失或含无法识别的卡片才视为解析失败。
+    const grid = doc.querySelector('div.grid[class*="grid-cols"]');
+    const empty = !!grid && grid.children.length === 0;
+    if (!items.length && !empty && body.length > 10000) {
       throw Park.error('PARSE', '站点返回了无效结果');
     }
     return {items, page: 1, hasNext: false};
@@ -210,7 +230,7 @@
     },
     key: 'risu_realm',
     name: 'RisuRealm',
-    version: '0.0.5',
+    version: '0.0.6',
     minAppVersion: '0.14.0',
     type: 'tavern',
     category: 'tavern',
